@@ -1,0 +1,226 @@
+/* Otto — dark-first Textual styling */
+
+/* ---- chat screen ---- */
+
+#chat-body {
+    height: 1fr;
+}
+
+#chat-scroll {
+    width: 1fr;
+    padding: 1 2;
+}
+
+#activity-panel {
+    width: 30%;
+    min-width: 28;
+    border: round $primary;
+    border-title-color: $primary;
+    border-title-style: bold;
+    padding: 0 1;
+    background: $surface;
+}
+
+#activity-log {
+    height: 1fr;
+    background: $surface;
+}
+
+#activity-status {
+    dock: bottom;
+    height: 1;
+    color: $text-muted;
+    background: $boost;
+    padding: 0 1;
+}
+
+#chat-input {
+    dock: bottom;
+    margin: 0 1 1 1;
+    border: round $primary;
+    background: $surface;
+}
+
+/* Not docked: the input and footer already dock bottom, and a third docked
+   row lands in the footer's cell. In normal flow it sits directly under
+   #chat-body, which takes the remaining height. */
+#status-bar {
+    height: 1;
+    padding: 0 2;
+    background: $boost;
+    color: $text-muted;
+}
+
+/* ---- chat bubbles ---- */
+
+.user-message {
+    align-horizontal: right;
+    background: $primary 25%;
+    color: $text;
+    border: round $primary;
+    padding: 0 2;
+    margin: 1 1 0 12;
+    max-width: 85%;
+}
+
+.agent-message {
+    background: $surface;
+    color: $text;
+    border: round $secondary;
+    padding: 0 2;
+    margin: 1 12 0 1;
+    max-width: 85%;
+}
+
+.error-message {
+    border: round $error;
+    color: $error;
+}
+
+.agent-turn {
+    height: auto;
+    background: $surface;
+    border: round $secondary;
+    padding: 0 1;
+    margin: 1 12 0 1;
+    max-width: 85%;
+}
+
+.agent-turn-caption {
+    color: $secondary;
+    text-style: bold;
+}
+
+.agent-turn-body {
+    height: auto;
+    background: $surface;
+    padding: 0 1;
+}
+
+/* ---- modal dialogs ---- */
+
+ApprovalModal, AuthScreen {
+    align: center middle;
+    background: $background 60%;
+}
+
+.modal-dialog {
+    width: 70%;
+    max-width: 90;
+    height: auto;
+    max-height: 90%;
+    border: thick $primary;
+    background: $surface;
+    padding: 1 2;
+}
+
+/* The approval dialog takes a definite height so its scrolling detail pane
+   absorbs any overflow and the decision buttons are always on screen. */
+#approval-dialog {
+    height: 90%;
+}
+
+.modal-title {
+    text-style: bold;
+    color: $primary;
+    padding-bottom: 1;
+}
+
+.modal-field {
+    color: $text;
+}
+
+.modal-summary {
+    color: $warning;
+    text-style: italic;
+    padding: 1 0;
+}
+
+/* Scrolls internally so the Approve/Deny buttons are never pushed off the
+   dialog, however long the payload is. */
+#approval-detail {
+    height: 1fr;
+    border: round $panel;
+    background: $boost;
+    padding: 0 1;
+    margin-bottom: 1;
+}
+
+.modal-buttons {
+    height: auto;
+    align-horizontal: center;
+    padding-top: 1;
+}
+
+.modal-buttons Button {
+    margin: 0 2;
+}
+
+.error-label {
+    color: $error;
+    padding: 1 0;
+}
+
+#auth-key, #approval-reason {
+    border: round $primary;
+    margin-top: 1;
+}
+
+.modal-hint {
+    color: $text-muted;
+    text-style: italic;
+    padding-top: 1;
+}
+
+.modal-field-label {
+    color: $secondary;
+    text-style: bold;
+}
+
+.modal-editor {
+    border: round $panel;
+    background: $surface;
+    margin-bottom: 1;
+}
+
+/* A TextArea inside an auto-height container collapses to nothing without an
+   explicit height. */
+#approval-detail TextArea.modal-editor {
+    height: 7;
+}
+
+/* ---- tabbed / table screens ---- */
+
+#dashboard-tabs, #approvals-tabs {
+    height: 1fr;
+}
+
+#dashboard-tabs DataTable, #approvals-tabs DataTable {
+    height: 1fr;
+}
+
+.screen-title {
+    text-style: bold;
+    color: $primary;
+    padding: 1 2 0 2;
+}
+
+.screen-note {
+    color: $text-muted;
+    padding: 0 2 1 2;
+}
+
+#plan-table, #health-table {
+    height: auto;
+    max-height: 60%;
+    margin: 0 2;
+}
+
+#spend-table {
+    height: 1fr;
+    margin: 0 2 1 2;
+}
+
+#help-body {
+    padding: 1 3;
+}

@@ -1,0 +1,28 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+dist/
+build/
+.mypy_cache/
+.ruff_cache/
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Otto runtime data
+.env
+*.db
+*.db-wal
+*.db-shm
+otto.log.jsonl
+
+# Node / Remotion workspaces
+node_modules/
+out/
+
+# Editors
+.idea/
+.vscode/
+*.swp

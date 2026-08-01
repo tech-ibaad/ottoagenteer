@@ -95,6 +95,7 @@ when both methods are configured.
 
 ```bash
 otto auth login --codex         # browser OAuth 2.0 + PKCE, no key to paste
+otto auth login --codex --device-auth  # headless device-code OAuth
 ```
 
 In the TUI: press `ctrl+o` on the auth screen (or enter on an empty field). If

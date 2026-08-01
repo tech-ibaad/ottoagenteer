@@ -93,6 +93,23 @@ def decode_jwt_claims(token: str) -> dict[str, Any]:
     return claims if isinstance(claims, dict) else {}
 
 
+def jwt_expiry(token: str) -> datetime | None:
+    """Return a JWT's ``exp`` timestamp when it is present and usable.
+
+    Like :func:`decode_jwt_claims`, this is routing/freshness metadata only,
+    not signature validation.  ChatGPT/Codex access tokens normally carry
+    their lifetime in ``exp`` even when the OAuth response omits
+    ``expires_in``.
+    """
+    exp = decode_jwt_claims(token).get("exp")
+    if isinstance(exp, bool) or not isinstance(exp, (int, float)):
+        return None
+    try:
+        return datetime.fromtimestamp(exp, UTC)
+    except (OverflowError, OSError, ValueError):
+        return None
+
+
 @dataclass(slots=True)
 class TokenSet:
     access_token: str
@@ -117,9 +134,18 @@ class LoopbackCallbackServer:
     an error the user must resolve, not something to work around.
     """
 
-    def __init__(self, *, host: str, port: int, path: str, state: str) -> None:
+    def __init__(
+        self,
+        *,
+        host: str,
+        port: int,
+        path: str,
+        state: str,
+        fallback_port: int | None = None,
+    ) -> None:
         self._host = host
         self._port = port
+        self._fallback_port = fallback_port
         self._path = path
         self._state = state
         self._server: asyncio.Server | None = None
@@ -129,11 +155,25 @@ class LoopbackCallbackServer:
         try:
             self._server = await asyncio.start_server(self._handle, self._host, self._port)
         except OSError as exc:
+            if self._fallback_port is not None and self._fallback_port != self._port:
+                try:
+                    self._server = await asyncio.start_server(
+                        self._handle, self._host, self._fallback_port
+                    )
+                    self._port = self._fallback_port
+                    logger.info("oauth_callback_using_fallback_port", port=self._port)
+                    return
+                except OSError:
+                    pass
             raise AuthenticationError(
                 f"Cannot listen on {self._host}:{self._port} for the sign-in redirect: {exc}. "
-                f"The port is fixed by the registered redirect URI — close whatever is using "
-                f"it (another sign-in in progress?) and try again."
+                "Close whatever is using it (another sign-in in progress?) and try again."
             ) from exc
+
+    @property
+    def port(self) -> int:
+        """The bound port, including a registered fallback when used."""
+        return self._port
 
     async def aclose(self) -> None:
         if self._server is not None:
@@ -205,13 +245,16 @@ class LoopbackCallbackServer:
 
 
 async def exchange_token(
-    client: httpx.AsyncClient, *, url: str, data: dict[str, str]
+    client: httpx.AsyncClient, *, url: str, data: dict[str, str], json_body: bool = False
 ) -> TokenSet:
     """POST an OAuth token request and parse the response into a TokenSet."""
     try:
-        response = await client.post(
-            url, data=data, headers={"Content-Type": "application/x-www-form-urlencoded"}
-        )
+        if json_body:
+            response = await client.post(url, json=data)
+        else:
+            response = await client.post(
+                url, data=data, headers={"Content-Type": "application/x-www-form-urlencoded"}
+            )
     except httpx.HTTPError as exc:
         raise AuthenticationError(f"Could not reach the token endpoint at {url}: {exc}") from exc
     if response.status_code >= 400:
@@ -230,7 +273,7 @@ async def exchange_token(
     expires_at = (
         datetime.now(UTC) + timedelta(seconds=int(expires_in))
         if isinstance(expires_in, (int, float, str)) and str(expires_in).isdigit()
-        else None
+        else jwt_expiry(access_token)
     )
     return TokenSet(
         access_token=access_token,

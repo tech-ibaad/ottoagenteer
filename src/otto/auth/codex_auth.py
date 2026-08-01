@@ -28,6 +28,7 @@ written to Otto's own store, never back to Codex's file.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import webbrowser
 from dataclasses import dataclass
@@ -61,7 +62,11 @@ logger = structlog.get_logger("otto.auth.codex")
 _AUTH_CLAIM = "https://api.openai.com/auth"
 _AUTHORIZE_PATH = "/oauth/authorize"
 _TOKEN_PATH = "/oauth/token"  # noqa: S105 - a URL path, not a secret
-_SCOPE = "openid profile email offline_access"
+# Keep this in step with ``codex-rs/login/src/server.rs``.  The connector
+# permissions are harmless when unused, but are part of Codex's registered
+# public-client authorization request.
+_SCOPE = "openid profile email offline_access api.connectors.read api.connectors.invoke"
+_FALLBACK_CALLBACK_PORT = 1457
 
 NOT_SIGNED_IN = (
     "Not signed in with ChatGPT. Run 'otto auth login --codex' (or press 'c' on "
@@ -78,6 +83,7 @@ class CodexLoginFlow:
     """
 
     authorize_url: str
+    _redirect_uri: str
     _provider: CodexOAuthProvider
     _server: LoopbackCallbackServer
     _pkce: PKCEPair
@@ -95,12 +101,36 @@ class CodexLoginFlow:
             code = await self._server.wait_for_code(
                 self._provider.settings.auth.callback_timeout_seconds
             )
-            return await self._provider.exchange_code(code, self._pkce)
+            return await self._provider.exchange_code(
+                code, self._pkce, redirect_uri=self._redirect_uri
+            )
         finally:
             await self._server.aclose()
 
     async def cancel(self) -> None:
         await self._server.aclose()
+
+
+@dataclass(slots=True)
+class CodexDeviceCodeFlow:
+    """An OAuth device-code sign-in for remote or headless environments."""
+
+    verification_url: str
+    user_code: str
+    _provider: CodexOAuthProvider
+    _device_auth_id: str
+    _interval_seconds: float
+
+    async def complete(self) -> Credentials:
+        """Wait for the user to approve the code, then exchange it with PKCE."""
+        code, pkce = await self._provider._poll_device_code(  # noqa: SLF001
+            self._device_auth_id, self.user_code, self._interval_seconds
+        )
+        return await self._provider.exchange_code(
+            code,
+            pkce,
+            redirect_uri=f"{self._provider.settings.auth.codex_issuer.rstrip('/')}/deviceauth/callback",
+        )
 
 
 class CodexOAuthProvider(AuthProvider):
@@ -151,8 +181,10 @@ class CodexOAuthProvider(AuthProvider):
                     "grant_type": "refresh_token",
                     "client_id": self.settings.auth.codex_client_id,
                     "refresh_token": credentials.refresh_token,
-                    "scope": "openid profile email",
                 },
+                # Codex uses JSON for its refresh request; authorization-code
+                # exchange remains standard form encoding.
+                json_body=True,
             )
         # A refresh response may omit the refresh token; keep the old one.
         if not tokens.refresh_token:
@@ -179,29 +211,42 @@ class CodexOAuthProvider(AuthProvider):
         pkce = generate_pkce()
         state = generate_state()
         server = LoopbackCallbackServer(
-            host=auth.callback_host,
+            # Always bind the IPv4 loopback interface.  The registered URI is
+            # ``localhost``; binding the hostname can resolve to IPv6 only on
+            # some systems and make the browser redirect miss the listener.
+            host="127.0.0.1",
             port=auth.callback_port,
             path=auth.callback_path,
             state=state,
+            fallback_port=(
+                _FALLBACK_CALLBACK_PORT if auth.callback_port == 1455 else None
+            ),
         )
         await server.start()
+        redirect_uri = self._redirect_uri_for_port(server.port)
         url = build_authorize_url(
             issuer=auth.codex_issuer,
             path=_AUTHORIZE_PATH,
             params={
                 "response_type": "code",
                 "client_id": auth.codex_client_id,
-                "redirect_uri": self.redirect_uri,
+                "redirect_uri": redirect_uri,
                 "scope": _SCOPE,
                 "code_challenge": pkce.challenge,
                 "code_challenge_method": pkce.method,
                 "state": state,
                 "id_token_add_organizations": "true",
+                "codex_cli_simplified_flow": "true",
+                "originator": "codex",
             },
         )
-        logger.info("codex_login_started", redirect_uri=self.redirect_uri)
+        logger.info("codex_login_started", redirect_uri=redirect_uri)
         return CodexLoginFlow(
-            authorize_url=url, _provider=self, _server=server, _pkce=pkce
+            authorize_url=url,
+            _redirect_uri=redirect_uri,
+            _provider=self,
+            _server=server,
+            _pkce=pkce,
         )
 
     async def interactive_login(self) -> Credentials:
@@ -209,7 +254,58 @@ class CodexOAuthProvider(AuthProvider):
         flow.open_browser()
         return await flow.complete()
 
-    async def exchange_code(self, code: str, pkce: PKCEPair) -> Credentials:
+    async def start_device_login(self) -> CodexDeviceCodeFlow:
+        """Request a device code compatible with ``codex login --device-auth``."""
+        auth = self.settings.auth
+        url = f"{auth.codex_issuer.rstrip('/')}/api/accounts/deviceauth/usercode"
+        try:
+            async with httpx.AsyncClient(timeout=30.0) as client:
+                response = await client.post(url, json={"client_id": auth.codex_client_id})
+        except httpx.HTTPError as exc:
+            raise AuthenticationError(f"Could not start device-code sign-in: {exc}") from exc
+        if response.status_code == 404:
+            raise AuthenticationError(
+                "Device-code sign-in is not enabled for this Codex server. Use browser sign-in."
+            )
+        if response.status_code >= 400:
+            raise AuthenticationError(
+                f"The device-code endpoint rejected the request with HTTP {response.status_code}: "
+                f"{_response_error(response)}"
+            )
+        try:
+            payload = response.json()
+        except ValueError as exc:
+            raise AuthenticationError(
+                "The device-code endpoint returned a non-JSON response"
+            ) from exc
+        if not isinstance(payload, dict):
+            raise AuthenticationError("The device-code endpoint returned an invalid response")
+        device_auth_id = payload.get("device_auth_id")
+        user_code = payload.get("user_code", payload.get("usercode"))
+        if (
+            not isinstance(device_auth_id, str)
+            or not device_auth_id
+            or not isinstance(user_code, str)
+            or not user_code
+        ):
+            raise AuthenticationError(
+                "The device-code endpoint omitted the device authorization code"
+            )
+        try:
+            interval = max(1.0, float(payload.get("interval", 5)))
+        except (TypeError, ValueError):
+            interval = 5.0
+        return CodexDeviceCodeFlow(
+            verification_url=f"{auth.codex_issuer.rstrip('/')}/codex/device",
+            user_code=user_code,
+            _provider=self,
+            _device_auth_id=device_auth_id,
+            _interval_seconds=interval,
+        )
+
+    async def exchange_code(
+        self, code: str, pkce: PKCEPair, *, redirect_uri: str | None = None
+    ) -> Credentials:
         """Swap an authorization code for tokens and persist them."""
         async with httpx.AsyncClient(timeout=30.0) as client:
             tokens = await exchange_token(
@@ -219,7 +315,7 @@ class CodexOAuthProvider(AuthProvider):
                     "grant_type": "authorization_code",
                     "client_id": self.settings.auth.codex_client_id,
                     "code": code,
-                    "redirect_uri": self.redirect_uri,
+                    "redirect_uri": redirect_uri or self.redirect_uri,
                     "code_verifier": pkce.verifier,
                 },
             )
@@ -261,8 +357,11 @@ class CodexOAuthProvider(AuthProvider):
 
     @property
     def redirect_uri(self) -> str:
+        return self._redirect_uri_for_port(self.settings.auth.callback_port)
+
+    def _redirect_uri_for_port(self, port: int) -> str:
         auth = self.settings.auth
-        return f"http://{auth.callback_host}:{auth.callback_port}{auth.callback_path}"
+        return f"http://{auth.callback_host}:{port}{auth.callback_path}"
 
     @property
     def _token_url(self) -> str:
@@ -322,6 +421,71 @@ class CodexOAuthProvider(AuthProvider):
             credentials.extra["account_id"] = str(tokens["account_id"])
         logger.info("codex_cli_session_adopted", path=str(path))
         return credentials
+
+    async def _poll_device_code(
+        self, device_auth_id: str, user_code: str, interval_seconds: float
+    ) -> tuple[str, PKCEPair]:
+        """Poll Codex's device endpoint, respecting its 15-minute lifetime."""
+        url = f"{self.settings.auth.codex_issuer.rstrip('/')}/api/accounts/deviceauth/token"
+        deadline = asyncio.get_running_loop().time() + 15 * 60
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            while True:
+                try:
+                    response = await client.post(
+                        url, json={"device_auth_id": device_auth_id, "user_code": user_code}
+                    )
+                except httpx.HTTPError as exc:
+                    raise AuthenticationError(f"Could not poll device-code sign-in: {exc}") from exc
+                if response.is_success:
+                    try:
+                        payload = response.json()
+                    except ValueError as exc:
+                        raise AuthenticationError(
+                            "The device-code endpoint returned a non-JSON response"
+                        ) from exc
+                    if not isinstance(payload, dict):
+                        raise AuthenticationError(
+                            "The device-code endpoint returned an invalid response"
+                        )
+                    code = payload.get("authorization_code")
+                    verifier = payload.get("code_verifier")
+                    challenge = payload.get("code_challenge")
+                    if not all(
+                        isinstance(value, str) and value
+                        for value in (code, verifier, challenge)
+                    ):
+                        raise AuthenticationError(
+                            "The device-code endpoint omitted authorization data"
+                        )
+                    # The all() predicate above validates the provider's JSON
+                    # values; explicit assertions also narrow them for mypy.
+                    assert isinstance(code, str)
+                    assert isinstance(verifier, str)
+                    assert isinstance(challenge, str)
+                    return code, PKCEPair(verifier=verifier, challenge=challenge)
+                if response.status_code not in {403, 404}:
+                    raise AuthenticationError(
+                        f"Device-code sign-in failed with HTTP {response.status_code}: "
+                        f"{_response_error(response)}"
+                    )
+                if asyncio.get_running_loop().time() >= deadline:
+                    raise AuthenticationError("Device-code sign-in timed out after 15 minutes")
+                remaining = max(0.0, deadline - asyncio.get_running_loop().time())
+                await asyncio.sleep(min(interval_seconds, remaining))
+
+
+def _response_error(response: httpx.Response) -> str:
+    """Render non-sensitive OAuth errors for a user-facing message."""
+    try:
+        payload = response.json()
+    except ValueError:
+        return response.text[:200]
+    if not isinstance(payload, dict):
+        return str(payload)[:200]
+    error = payload.get("error")
+    if isinstance(error, dict):
+        error = error.get("message") or error.get("code")
+    return str(error or payload.get("error_description") or "no error detail")[:300]
 
 
 def _needs_refresh(credentials: Credentials) -> bool:

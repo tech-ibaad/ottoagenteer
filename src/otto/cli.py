@@ -276,11 +276,16 @@ def auth_login(
         "--codex",
         help="Sign in with ChatGPT (Codex OAuth) instead of pasting an API key.",
     ),
+    device_auth: bool = typer.Option(
+        False,
+        "--device-auth",
+        help="Use a headless-friendly ChatGPT device-code sign-in (implies --codex).",
+    ),
 ) -> None:
     """Save credentials: an API key, or a ChatGPT sign-in with `--codex`."""
     settings = load_settings()
-    if codex:
-        _codex_login(settings)
+    if codex or device_auth:
+        _codex_login(settings, device_auth=device_auth)
         return
 
     key = typer.prompt("OpenAI API key", hide_input=True)
@@ -292,11 +297,21 @@ def auth_login(
     console.print(f"[bold green]Saved.[/] Key {_redact(credentials.api_key or '')} validated.")
 
 
-def _codex_login(settings: Settings) -> None:
+def _codex_login(settings: Settings, *, device_auth: bool = False) -> None:
     """Run the browser OAuth flow, printing the URL for headless machines."""
 
     async def _flow() -> Any:
         auth = _auth(settings)
+        if device_auth:
+            flow = await auth.start_codex_device_login()
+            console.print(
+                "\n[bold]Sign in with ChatGPT using device code[/]\n"
+                f"Open [link={flow.verification_url}]{flow.verification_url}[/] and enter:\n"
+                f"[bold cyan]{flow.user_code}[/]\n"
+                "[dim]Continue only if you started this sign-in in Otto. Waiting for approval "
+                "(up to 15 minutes; ctrl+c to abort)…[/]"
+            )
+            return await flow.complete()
         flow = await auth.start_codex_login()
         console.print(
             "\n[bold]Sign in with ChatGPT[/]\n"

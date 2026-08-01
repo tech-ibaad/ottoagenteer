@@ -57,8 +57,10 @@ def _fake_exchange(monkeypatch: pytest.MonkeyPatch, tokens: TokenSet) -> list[di
     """Capture token-endpoint calls instead of making them."""
     calls: list[dict[str, str]] = []
 
-    async def fake(client: Any, *, url: str, data: dict[str, str]) -> TokenSet:
-        calls.append({**data, "url": url})
+    async def fake(
+        client: Any, *, url: str, data: dict[str, str], json_body: bool = False
+    ) -> TokenSet:
+        calls.append({**data, "url": url, "json_body": str(json_body)})
         return tokens
 
     monkeypatch.setattr("otto.auth.codex_auth.exchange_token", fake)
@@ -78,6 +80,10 @@ async def test_start_login_builds_a_pkce_authorize_url(codex: CodexOAuthProvider
         assert "code_challenge=" in url
         assert "client_secret" not in url  # public client
         assert "scope=openid+profile+email+offline_access" in url
+        assert "api.connectors.read" in url
+        assert "api.connectors.invoke" in url
+        assert "codex_cli_simplified_flow=true" in url
+        assert "originator=codex" in url
         assert "redirect_uri=http%3A%2F%2Flocalhost%3A1455%2Fauth%2Fcallback" in url
     finally:
         await flow.cancel()
@@ -144,6 +150,7 @@ async def test_expiring_session_is_refreshed(
     assert credentials.access_token == "new"
     assert calls[0]["grant_type"] == "refresh_token"
     assert calls[0]["refresh_token"] == "rt"
+    assert calls[0]["json_body"] == "True"
     # The response omitted a refresh token, so the old one is kept.
     assert credentials.refresh_token == "rt"
     assert codex._store.load("openai_codex").access_token == "new"  # noqa: SLF001

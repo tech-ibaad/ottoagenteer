@@ -24,6 +24,7 @@ from otto.auth.oauth import (
     exchange_token,
     generate_pkce,
     generate_state,
+    jwt_expiry,
 )
 from otto.core.errors import AuthenticationError
 
@@ -94,6 +95,13 @@ def test_build_authorize_url_drops_unset_params() -> None:
 def test_decode_jwt_claims() -> None:
     token = _jwt({"email": "person@example.com", "n": 1})
     assert decode_jwt_claims(token)["email"] == "person@example.com"
+
+
+def test_jwt_expiry_reads_a_valid_exp_claim() -> None:
+    expires = int((datetime.now(UTC) + timedelta(hours=1)).timestamp())
+    actual = jwt_expiry(_jwt({"exp": expires}))
+    assert actual is not None
+    assert int(actual.timestamp()) == expires
 
 
 @pytest.mark.parametrize("token", ["", "not-a-jwt", "a.b", "a.!!!.c"])
@@ -192,6 +200,28 @@ async def test_busy_port_is_a_clear_error() -> None:
         with pytest.raises(AuthenticationError, match="Cannot listen"):
             await server.start()
     finally:
+        blocker.close()
+        await blocker.wait_closed()
+
+
+async def test_registered_fallback_port_is_used_when_primary_is_busy() -> None:
+    primary = await _free_port()
+    fallback = await _free_port()
+    blocker = await asyncio.start_server(lambda r, w: None, "127.0.0.1", primary)
+    server = LoopbackCallbackServer(
+        host="127.0.0.1",
+        port=primary,
+        fallback_port=fallback,
+        path=CALLBACK_PATH,
+        state="s",
+    )
+    try:
+        await server.start()
+        assert server.port == fallback
+        assert "200 OK" in await _get(fallback, f"{CALLBACK_PATH}?code=c&state=s")
+        assert await server.wait_for_code(timeout=5) == "c"
+    finally:
+        await server.aclose()
         blocker.close()
         await blocker.wait_closed()
 

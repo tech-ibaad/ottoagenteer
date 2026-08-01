@@ -23,7 +23,7 @@ from __future__ import annotations
 import structlog
 
 from otto.auth.base import AuthMethod, AuthProvider, Credentials
-from otto.auth.codex_auth import CodexLoginFlow, CodexOAuthProvider
+from otto.auth.codex_auth import CodexDeviceCodeFlow, CodexLoginFlow, CodexOAuthProvider
 from otto.auth.openai_auth import OpenAIAuthProvider
 from otto.auth.store import CredentialStore
 from otto.config.settings import Settings
@@ -93,6 +93,10 @@ class OpenAIAuth(AuthProvider):
 
     async def start_codex_login(self) -> CodexLoginFlow:
         return await self.codex_auth.start_login()
+
+    async def start_codex_device_login(self) -> CodexDeviceCodeFlow:
+        """Begin headless-friendly ChatGPT/Codex device-code sign-in."""
+        return await self.codex_auth.start_device_login()
 
     async def interactive_login(self) -> Credentials:
         """The browser flow; the API-key path is not interactive here."""

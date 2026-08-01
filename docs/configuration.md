@@ -143,7 +143,7 @@ authorised. Use `otto purge` to apply the policy on demand and `otto forget
 | `OTTO_AUTH__CODEX_ISSUER` | str | `https://auth.openai.com` | Authorize/token host |
 | `OTTO_AUTH__CODEX_BASE_URL` | str | `https://chatgpt.com/backend-api/codex` | API base used while signed in with ChatGPT |
 | `OTTO_AUTH__CALLBACK_HOST` | str | `localhost` | Loopback redirect host |
-| `OTTO_AUTH__CALLBACK_PORT` | int | `1455` | Loopback redirect port (fixed by the registered redirect URI) |
+| `OTTO_AUTH__CALLBACK_PORT` | int | `1455` | Preferred loopback redirect port (Codex's registered fallback `1457` is used if 1455 is occupied) |
 | `OTTO_AUTH__CALLBACK_PATH` | str | `/auth/callback` | Loopback redirect path |
 | `OTTO_AUTH__CALLBACK_TIMEOUT_SECONDS` | float | `300` | How long to wait for the browser redirect |
 
@@ -186,7 +186,8 @@ credential file under a separate slot from any API key. In the TUI, press
 `ctrl+o` on the auth screen (or enter on an empty field).
 
 ```bash
-otto auth login --codex     # sign in
+otto auth login --codex                 # browser sign in
+otto auth login --codex --device-auth   # headless/device-code sign in
 otto auth status            # what is configured, and which would be used
 otto auth logout --codex    # drop the session, keep any API key
 ```
@@ -223,9 +224,10 @@ never written. Turn adoption off with
 ChatGPT session is the fallback. Pin either with
 `OTTO_AUTH__METHOD=api_key` or `OTTO_AUTH__METHOD=codex_oauth`.
 
-**Port 1455 is not negotiable.** The redirect URI is registered with the OAuth
-client, so if the port is busy the sign-in fails with a clear message instead
-of silently trying another one. Close the other sign-in and retry.
+**Callback ports.** Otto follows Codex CLI's registered callback ports: it
+prefers `1455` and falls back to `1457` when the default is busy. For a remote
+or headless machine, use `otto auth login --codex --device-auth` instead; it
+does not require a localhost callback.
 
 ### Composio
 
@@ -402,4 +404,3 @@ and small teams may use it free of charge, but **for-profit organisations with
 4 or more employees require a paid company licence** — see
 <https://remotion.pro> and the Remotion licence terms before using Otto's
 motion-graphics agent commercially.
-

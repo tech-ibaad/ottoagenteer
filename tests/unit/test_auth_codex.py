@@ -83,7 +83,7 @@ async def test_start_login_builds_a_pkce_authorize_url(codex: CodexOAuthProvider
         assert "api.connectors.read" in url
         assert "api.connectors.invoke" in url
         assert "codex_cli_simplified_flow=true" in url
-        assert "originator=codex" in url
+        assert "originator=codex_cli_rs" in url
         assert "redirect_uri=http%3A%2F%2Flocalhost%3A1455%2Fauth%2Fcallback" in url
     finally:
         await flow.cancel()

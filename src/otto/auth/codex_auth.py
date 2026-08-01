@@ -237,7 +237,10 @@ class CodexOAuthProvider(AuthProvider):
                 "state": state,
                 "id_token_add_organizations": "true",
                 "codex_cli_simplified_flow": "true",
-                "originator": "codex",
+                # Must match the current Codex CLI authorization request. The
+                # issuer rejects this public client when paired with another
+                # originator value (``invalid_client``).
+                "originator": "codex_cli_rs",
             },
         )
         logger.info("codex_login_started", redirect_uri=redirect_uri)
